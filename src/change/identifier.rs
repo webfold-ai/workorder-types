@@ -103,7 +103,10 @@ impl ChangeId {
         if let Ok(id) = s.parse::<ChangeId>() {
             return Some(id);
         }
-        let prefix: String = s.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let prefix: String = s
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
         if !prefix.starts_with("chg_") {
             return None;
         }
@@ -211,9 +214,11 @@ mod tests {
     #[test]
     fn git_sha_accepts_short_and_long() {
         assert!("4fe2b0c".parse::<GitSha>().is_ok());
-        assert!("4fe2b0c3a1e8d92f0b6c7e5a3d1f0b2c4d6e8f0a1b3c5d7e9f1b3c5d7e9f1b3"
-            .parse::<GitSha>()
-            .is_ok());
+        assert!(
+            "4fe2b0c3a1e8d92f0b6c7e5a3d1f0b2c4d6e8f0a1b3c5d7e9f1b3c5d7e9f1b3"
+                .parse::<GitSha>()
+                .is_ok()
+        );
     }
 
     #[test]

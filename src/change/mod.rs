@@ -203,7 +203,10 @@ impl Change {
 
     pub fn is_ready_for_merge(&self) -> bool {
         matches!(self.merge.state, QueueState::MergeAuthorized)
-            && matches!(self.review, ReviewState::Satisfied | ReviewState::NotRequired)
+            && matches!(
+                self.review,
+                ReviewState::Satisfied | ReviewState::NotRequired
+            )
             && matches!(
                 self.policy.decision,
                 PolicyDecision::Allow | PolicyDecision::ExceptionGranted
@@ -268,7 +271,8 @@ mod tests {
                 provider: ProviderKind::Gitea,
                 instance: "https://gitea.example".to_owned(),
                 native_id: "1842".to_owned(),
-                web_url: "https://gitea.example/platform/telemetry-agent/-/merge_requests/1842".to_owned(),
+                web_url: "https://gitea.example/platform/telemetry-agent/-/merge_requests/1842"
+                    .to_owned(),
             },
             kind: ChangeKind::MaintenanceDependencyUpdate,
             origin: ChangeOrigin::MaintenanceBot,

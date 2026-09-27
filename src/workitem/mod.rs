@@ -189,7 +189,12 @@ impl Attachment {
         name: impl Into<String>,
         url: impl Into<String>,
     ) -> Self {
-        Attachment { id: id.into(), kind: kind.into(), name: name.into(), url: url.into() }
+        Attachment {
+            id: id.into(),
+            kind: kind.into(),
+            name: name.into(),
+            url: url.into(),
+        }
     }
 }
 
@@ -558,10 +563,7 @@ impl Backlog {
     /// "what shipped in train 3" becomes a single query.
     pub fn items_in_cycle_tree(&self, root: &str) -> Vec<&WorkItem> {
         let mut out = self.in_cycle(root);
-        let mut queue: Vec<String> = self
-            .cycle_children
-            .neighbors(&root.to_string())
-            .to_vec();
+        let mut queue: Vec<String> = self.cycle_children.neighbors(&root.to_string()).to_vec();
         let mut seen = std::collections::BTreeSet::new();
         seen.insert(root.to_string());
         while let Some(current) = queue.pop() {
@@ -722,7 +724,11 @@ impl Backlog {
             .sum();
         let by_points = estimated > 0.0;
         let weight = |item: &WorkItem| {
-            if by_points { item.estimate.unwrap_or(0.0) } else { 1.0 }
+            if by_points {
+                item.estimate.unwrap_or(0.0)
+            } else {
+                1.0
+            }
         };
         let total: f64 = items
             .iter()
@@ -780,9 +786,7 @@ mod tests {
         let mut backlog = Backlog::new();
         // "b".blocking("a") means b blocks a — a is the one that cannot start.
         backlog.insert(WorkItem::new("a", "blocked", "p1", day_state()));
-        backlog.insert(
-            WorkItem::new("b", "blocker", "p1", day_state()).blocking("a"),
-        );
+        backlog.insert(WorkItem::new("b", "blocker", "p1", day_state()).blocking("a"));
         backlog.certify();
 
         assert_eq!(backlog.blocked().len(), 1);
