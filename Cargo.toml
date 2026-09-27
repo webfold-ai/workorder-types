@@ -1,0 +1,27 @@
+[package]
+name = "workfold"
+version = "0.1.0"
+edition = "2021"
+description = "Shared unit-of-work primitives: WorkOrder, WorkItem, Change — one crate for margin, telos, biota, opsfold, and caretaker instead of five copies."
+license = "MIT"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "1"
+hex = "0.4"
+ulid = "1"
+hashtrinity = { git = "https://github.com/Ptyktos/hashtrinity.git" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+default = ["workorder", "workitem", "change"]
+workorder = []
+workitem = []
+change = []
