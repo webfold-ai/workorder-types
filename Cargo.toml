@@ -25,3 +25,5 @@ default = ["workorder", "workitem", "change"]
 workorder = []
 workitem = []
 change = []
+
+[workspace]
