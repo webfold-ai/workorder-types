@@ -24,7 +24,7 @@
 //! of that migration, so [`WorkItem`] carries `requester` and `customer` now, even while only
 //! staff create items.
 
-use hashtrinity::Table;
+use wirefold::Table;
 
 pub type ItemId = String;
 pub type ProjectId = String;
