@@ -15,7 +15,10 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "1"
 hex = "0.4"
 ulid = "1"
-hashtrinity = { git = "https://github.com/Ptyktos/hashtrinity.git" }
+# Table (and the rest of the hashtrinity face) lives in apeiron::map::hashtrinity; wirefold
+# re-exports it at its root and carries apeiron at its own pin. Default features off: the
+# codec is not needed, only the table.
+wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "61414118ad8f06b2c4b30fd4558cc559286b89c2", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"
