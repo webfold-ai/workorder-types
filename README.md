@@ -1,5 +1,7 @@
 # workorder-types
 
+![workorder-types](assets/social-card.png)
+
 A small Rust library of shared data types for units of work: a work order for an AI agent, a ticket in a backlog, and a pull request under review. The crate is named `workfold`.
 
 ## Status
