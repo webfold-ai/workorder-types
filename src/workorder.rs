@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+// Incorporates Telos WorkOrder changes; see SHARED-TYPE-PROVENANCE.md.
 //! WorkOrder — P0 primitives for an autonomous agent operating framework.
 //!
 //! Originated in margin's `crates/workorder` (as "margin-workorder") and was independently
@@ -26,11 +28,20 @@
 //! Immutable append-only log of every artifact, source, command, receipt,
 //! cost, and verifier result. One query returns the full evidence chain.
 
+#[cfg(feature = "native")]
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use uuid::Uuid;
+
+mod research;
+mod tool_audit;
+pub use research::ResearchIntake;
+pub use tool_audit::{
+    AuditCoverage, ToolAuditAssessment, ToolAuditCapture, ToolAuditEvent, ToolOutcome,
+    MAX_AUDIT_CALLS,
+};
 
 // ---------------------------------------------------------------------------
 // P0.1 — WorkOrder
@@ -45,6 +56,8 @@ pub enum OutcomeClass {
     Artifact,
     /// A measured numeric result (P&L delta, benchmark score, etc).
     Measurement,
+    /// Research with a mandatory versioned intake before execution.
+    Research,
     /// A decision record (advance/hold/pivot/kill with rationale).
     Decision,
     /// A verified external state change (posted payment, sent message, etc).
@@ -136,14 +149,37 @@ pub struct WorkOrder {
     pub internal_note: String,
     /// When this WO was compiled.
     pub compiled_at: String,
+    /// Optional research contract. Omitted on legacy work orders so their wire
+    /// representation and canonical hash remain unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research: Option<ResearchIntake>,
 }
 
 impl WorkOrder {
     /// Compile a WO from a title + scope + steps.
     /// Convenience constructor for the common case.
+    #[cfg(feature = "native")]
     pub fn new(title: &str, venture_ref: &str, rationale: &str) -> Self {
+        Self::new_at(
+            title,
+            venture_ref,
+            rationale,
+            Uuid::new_v4(),
+            Utc::now().to_rfc3339(),
+        )
+    }
+
+    /// Compile a work order with an identifier and timestamp supplied by its host.
+    /// Portable runtimes supply their own random identifier and authoritative clock.
+    pub fn new_at(
+        title: &str,
+        venture_ref: &str,
+        rationale: &str,
+        id: Uuid,
+        compiled_at: impl Into<String>,
+    ) -> Self {
         Self {
-            id: Uuid::new_v4(),
+            id,
             title: title.to_string(),
             venture_ref: venture_ref.to_string(),
             rationale: rationale.to_string(),
@@ -158,7 +194,8 @@ impl WorkOrder {
             requires_production: false,
             deadline: None,
             internal_note: String::new(),
-            compiled_at: Utc::now().to_rfc3339(),
+            compiled_at: compiled_at.into(),
+            research: None,
         }
     }
 
@@ -194,6 +231,24 @@ impl WorkOrder {
         format!("{:064x}", hasher.finalize())
     }
 
+    /// Hash of the goal/scope revision, reusing the existing canonical digest.
+    /// The intake is omitted to avoid a self-referential hash.
+    pub fn admission_hash(&self) -> String {
+        let mut revision = self.clone();
+        revision.research = None;
+        revision.canonical_hash()
+    }
+
+    /// Validate attached contracts before planning or accepting a completion.
+    pub fn validate_admission(&self) -> Vec<String> {
+        if self.outcome_class == OutcomeClass::Research && self.research.is_none() {
+            return vec!["research work orders require a versioned intake".into()];
+        }
+        self.research
+            .as_ref()
+            .map_or_else(Vec::new, |r| r.validate(self))
+    }
+
     /// Whether this WO requires anything beyond local execution.
     pub fn is_local_only(&self) -> bool {
         !self.requires_production
@@ -217,6 +272,9 @@ pub struct ContextGateResult {
     pub unexpected_reads: Vec<String>,
     /// Whether the gate passes (all mandatory + no unexplained reads).
     pub gate_passes: bool,
+    /// Invalid attached contracts also close the existing context-read gate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admission_errors: Vec<String>,
 }
 
 /// Tracks which sources a worker has accessed during a session.
@@ -239,20 +297,23 @@ impl SourceManifest {
     }
 
     /// Record a source read.
+    #[cfg(feature = "native")]
     pub fn record(&mut self, source: &str) {
-        self.reads.push(SourceRead {
-            source: source.to_string(),
-            read_at: Utc::now().to_rfc3339(),
-            lines_fetched: None,
-        });
+        self.record_at(source, Utc::now().to_rfc3339(), None);
     }
 
     /// Record a source read with a line count hint.
+    #[cfg(feature = "native")]
     pub fn record_with_lines(&mut self, source: &str, lines: u32) {
+        self.record_at(source, Utc::now().to_rfc3339(), Some(lines));
+    }
+
+    /// Record a source read with its host-supplied observation time.
+    pub fn record_at(&mut self, source: &str, read_at: impl Into<String>, lines: Option<u32>) {
         self.reads.push(SourceRead {
             source: source.to_string(),
-            read_at: Utc::now().to_rfc3339(),
-            lines_fetched: Some(lines),
+            read_at: read_at.into(),
+            lines_fetched: lines,
         });
     }
 
@@ -278,13 +339,15 @@ impl SourceManifest {
             .collect();
 
         let all_mandatory_read = missing.is_empty();
-        let gate_passes = all_mandatory_read;
+        let admission_errors = wo.validate_admission();
+        let gate_passes = all_mandatory_read && admission_errors.is_empty();
 
         ContextGateResult {
             all_mandatory_read,
             missing_reads: missing,
             unexpected_reads: unexpected,
             gate_passes,
+            admission_errors,
         }
     }
 }
@@ -352,10 +415,28 @@ impl ClassifiedBlocker {
     /// `mandatory_sources` — what was consulted
     ///
     /// Returns the classified blocker with correct class.
+    #[cfg(feature = "native")]
     pub fn classify(
         description: &str,
         worker_claim: Option<&str>,
         mandatory_sources: &[String],
+    ) -> Self {
+        Self::classify_at(
+            description,
+            worker_claim,
+            mandatory_sources,
+            Uuid::new_v4(),
+            Utc::now().to_rfc3339(),
+        )
+    }
+
+    /// Classify an observation with identity and time supplied by its host.
+    pub fn classify_at(
+        description: &str,
+        worker_claim: Option<&str>,
+        mandatory_sources: &[String],
+        id: Uuid,
+        classified_at: impl Into<String>,
     ) -> Self {
         let class = Self::infer_class(description);
         let was_misclassified = worker_claim
@@ -363,7 +444,7 @@ impl ClassifiedBlocker {
             .unwrap_or(false);
 
         Self {
-            id: Uuid::new_v4(),
+            id,
             class,
             description: description.to_string(),
             worker_claim: worker_claim.map(String::from),
@@ -372,7 +453,7 @@ impl ClassifiedBlocker {
             validation_plan: None,
             mitigation: None,
             sources_used: mandatory_sources.to_vec(),
-            classified_at: Utc::now().to_rfc3339(),
+            classified_at: classified_at.into(),
         }
     }
 
@@ -503,11 +584,13 @@ impl ClassifiedBlocker {
 }
 
 /// Classify a common obstacle: "Need X to proceed".
+#[cfg(feature = "native")]
 pub fn classify_need<X: AsRef<str>>(need: X) -> ClassifiedBlocker {
     ClassifiedBlocker::classify(need.as_ref(), None, &[])
 }
 
 /// Classify a common obstacle with worker claim.
+#[cfg(feature = "native")]
 pub fn classify_with_claim(
     description: &str,
     worker_claim: &str,
@@ -544,6 +627,7 @@ impl EvidenceLedger {
     }
 
     /// Load an existing ledger from a JSON file.
+    #[cfg(feature = "native")]
     pub fn load(path: &std::path::Path) -> Result<Self, std::io::Error> {
         let content = std::fs::read_to_string(path)?;
         serde_json::from_str(&content)
@@ -551,6 +635,7 @@ impl EvidenceLedger {
     }
 
     /// Persist to a JSON file.
+    #[cfg(feature = "native")]
     pub fn save(&self, path: &std::path::Path) -> Result<(), std::io::Error> {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -572,6 +657,7 @@ impl EvidenceLedger {
     }
 
     /// Log an artifact creation.
+    #[cfg(feature = "native")]
     pub fn log_artifact(
         &mut self,
         wo_id: &str,
@@ -603,6 +689,7 @@ impl EvidenceLedger {
     }
 
     /// Log a command execution.
+    #[cfg(feature = "native")]
     pub fn log_command(&mut self, wo_id: &str, command: &str, exit_code: i32, duration_secs: f64) {
         self.append(LedgerEntry {
             id: Uuid::new_v4(),
@@ -629,6 +716,7 @@ impl EvidenceLedger {
     }
 
     /// Log a blocker encounter.
+    #[cfg(feature = "native")]
     pub fn log_blocker(&mut self, wo_id: &str, blocker: &ClassifiedBlocker) {
         self.append(LedgerEntry {
             id: Uuid::new_v4(),
@@ -650,6 +738,7 @@ impl EvidenceLedger {
     }
 
     /// Log a verifier result.
+    #[cfg(feature = "native")]
     pub fn log_verifier(&mut self, wo_id: &str, verdict: &str, findings: &[String]) {
         self.append(LedgerEntry {
             id: Uuid::new_v4(),
@@ -823,6 +912,10 @@ impl WorkerReport {
         commands_executed: &[String],
         blockers: &[ClassifiedBlocker],
     ) -> (u8, bool, Option<String>) {
+        let admission_errors = wo.validate_admission();
+        if !admission_errors.is_empty() {
+            return (0, false, Some("research_admission".to_string()));
+        }
         let mut score: i32 = 0;
         let mut failure_class: Option<String> = None;
 
@@ -930,9 +1023,23 @@ impl VerifierReport {
     /// Run an independent verification of a work order execution.
     /// Checks: artifacts exist, tests pass, evidence is cited,
     /// scope was respected, P&L is valid.
+    #[cfg(feature = "native")]
     pub fn verify(wo: &WorkOrder, report: &WorkerReport, ledger: &EvidenceLedger) -> Self {
         let mut checks = Vec::new();
         let mut findings = Vec::new();
+
+        // A worker's high score cannot bypass the intake checked at admission.
+        let admission_errors = wo.validate_admission();
+        checks.push(VerifierCheck {
+            name: "work_order_admission".to_string(),
+            pass: admission_errors.is_empty(),
+            detail: if admission_errors.is_empty() {
+                "attached contracts admitted".to_string()
+            } else {
+                admission_errors.join("; ")
+            },
+        });
+        findings.extend(admission_errors);
 
         // Check 1: All required artifacts exist on disk.
         for artifact in &report.artifacts_created {
@@ -1057,7 +1164,7 @@ impl VerifierReport {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
 

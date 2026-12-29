@@ -24,6 +24,7 @@ pub mod forge_kind;
 pub mod identifier;
 pub mod lifecycle;
 pub mod policy;
+pub mod profile;
 pub mod queue;
 pub mod review;
 
@@ -39,6 +40,7 @@ pub use forge_kind::ProviderKind;
 pub use identifier::{BranchName, ChangeId, GitSha, PlanId, RepositoryId, TenantId};
 pub use lifecycle::LifecycleState;
 pub use policy::{Exception, ExceptionExpiry, PolicyDecision, PolicyState, PolicySummary};
+pub use profile::ProfileId;
 pub use queue::{MergeMethod, QueueState};
 pub use review::ReviewState;
 
@@ -154,6 +156,8 @@ impl Default for MergeState {
 pub struct ChangeMetadata {
     pub plan_id: Option<PlanId>,
     pub policy_revision: Option<Digest>,
+    #[serde(default)]
+    pub profile_id: Option<ProfileId>,
     pub rationale: Option<String>,
     pub base_sha_at_open: Option<GitSha>,
 }
@@ -213,26 +217,58 @@ impl Change {
             )
     }
 
+    #[cfg(feature = "native")]
     pub fn label(&mut self, label: impl Into<String>) {
-        self.labels.insert(label.into());
-        self.touch();
+        self.label_at(label, Utc::now());
     }
 
+    /// Label a change using the owning service's clock.
+    pub fn label_at(&mut self, label: impl Into<String>, timestamp: DateTime<Utc>) {
+        self.labels.insert(label.into());
+        self.touch_at(timestamp);
+    }
+
+    #[cfg(feature = "native")]
     pub fn unlabel(&mut self, label: &str) {
+        self.unlabel_at(label, Utc::now());
+    }
+
+    /// Remove a label using the owning service's clock.
+    pub fn unlabel_at(&mut self, label: &str, timestamp: DateTime<Utc>) {
         if self.labels.remove(label) {
-            self.touch();
+            self.touch_at(timestamp);
         }
     }
 
+    #[cfg(feature = "native")]
     pub fn touch(&mut self) {
-        self.updated_at = Utc::now();
+        self.touch_at(Utc::now());
+    }
+
+    /// Update revision and timestamp using the owning service's clock.
+    pub fn touch_at(&mut self, timestamp: DateTime<Utc>) {
+        self.updated_at = timestamp;
         self.revision = self.revision.saturating_add(1);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_metadata_and_profile_round_trip() {
+        let old = serde_json::json!({"plan_id":null,"policy_revision":null,"rationale":null,"base_sha_at_open":null});
+        let mut metadata: ChangeMetadata = serde_json::from_value(old).unwrap();
+        assert!(metadata.profile_id.is_none());
+        metadata.profile_id = Some(ProfileId::new("verify-v1"));
+        let encoded = serde_json::to_value(&metadata).unwrap();
+        assert_eq!(encoded["profile_id"], "verify-v1");
+        assert_eq!(
+            serde_json::from_value::<ChangeMetadata>(encoded).unwrap(),
+            metadata
+        );
+    }
 
     #[test]
     fn labels_are_idempotent() {

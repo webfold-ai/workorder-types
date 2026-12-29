@@ -15,6 +15,7 @@ macro_rules! typed_id {
 
         impl $name {
             /// Generate a fresh identifier with the prefix `prefix_`.
+            #[cfg(feature = "native")]
             pub fn generate() -> Self {
                 let ulid = ::ulid::Ulid::new();
                 Self(format!("{}{ulid}", $prefix))
@@ -198,7 +199,7 @@ impl FromStr for BranchName {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
 
