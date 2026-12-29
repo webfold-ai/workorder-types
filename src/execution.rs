@@ -19,13 +19,20 @@ pub enum AttemptState {
 impl AttemptState {
     /// Unrecognized source states remain unobservable, never reported as running.
     pub fn from_wire(value: &str) -> Self {
+        Self::parse_known(value).unwrap_or(Self::Unknown)
+    }
+
+    /// Parse only the recognized protocol vocabulary. Authority and lease adapters use
+    /// this to distinguish a legitimate `unknown` observation from malformed source state.
+    pub fn parse_known(value: &str) -> Option<Self> {
         match value {
-            "accepted" => Self::Accepted,
-            "running" => Self::Running,
-            "expired" => Self::Expired,
-            "completed" => Self::Completed,
-            "failed" => Self::Failed,
-            _ => Self::Unknown,
+            "accepted" => Some(Self::Accepted),
+            "running" => Some(Self::Running),
+            "unknown" => Some(Self::Unknown),
+            "expired" => Some(Self::Expired),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            _ => None,
         }
     }
 
@@ -105,6 +112,28 @@ mod tests {
             AttemptState::Failed,
         ] {
             assert!(!state.holds_lease());
+        }
+    }
+
+    #[test]
+    fn authority_parser_distinguishes_known_unknown_from_malformed_state() {
+        assert_eq!(
+            AttemptState::parse_known("unknown"),
+            Some(AttemptState::Unknown)
+        );
+        for malformed in ["", "UNKNOWN", "RUNNING", "new-provider-state"] {
+            assert_eq!(AttemptState::parse_known(malformed), None);
+            assert!(!AttemptState::parse_known(malformed).is_some_and(AttemptState::holds_lease));
+        }
+        for state in [
+            AttemptState::Accepted,
+            AttemptState::Running,
+            AttemptState::Unknown,
+            AttemptState::Expired,
+            AttemptState::Completed,
+            AttemptState::Failed,
+        ] {
+            assert_eq!(AttemptState::parse_known(state.as_str()), Some(state));
         }
     }
 
