@@ -8,7 +8,7 @@
 //! A tenant's authorized ontology scope is an application decision, not an ontology property
 //! or inferred tenant identifier. Provenance remains Entity.source_id + Episode/support edges;
 //! source revisions and original event time are preserved by the adapter, never invented here.
-//! Workorder-types owns lifecycle transitions and authorization. This catalogue is schema data:
+//! Shared contracts describe lifecycle transitions; the owning service authorizes them. This catalogue is schema data:
 //! a link, status, or objective result does not authorize operational changes.
 
 use iotadb::ontology::*;
@@ -165,7 +165,7 @@ pub fn operations_ontology() -> Ontology {
         object(PROBLEM,"Operational problem","task","Investigation of recurring or material incidents; a problem is not itself an outage or a confirmed cause.",vec![
             id(PROBLEM),p(PROBLEM,"title",&text,true,"Investigation title."),p(PROBLEM,"cause_evidence",&cause,true,"Candidate versus confirmed cause; confirmation requires independently authorized evidence."),
             p(PROBLEM,"opened_at",&date,false,"Source-observed investigation start."),p(PROBLEM,"resolved_at",&date,false,"Source-observed resolution; not a workorder transition.")]),
-        object(CHANGE_REQUEST,"Operational change request","task","Proposed intervention distinct from observed change_record and actual deployment. Workorder-types owns approval and execution.",vec![
+        object(CHANGE_REQUEST,"Operational change request","task","Proposed intervention distinct from observed change_record and actual deployment. Nexus and Telos enforce approval and execution separately.",vec![
             id(CHANGE_REQUEST),p(CHANGE_REQUEST,"title",&text,true,"Requested change."),p(CHANGE_REQUEST,"planned_start",&date,false,"Requested change window start."),
             p(CHANGE_REQUEST,"planned_end",&date,false,"Requested change window end."),p(CHANGE_REQUEST,"risk_assessment_ref",&text,false,"Opaque reference to the authoritative risk assessment; not a grant.")]),
         object(SERVICE_REQUEST,"Service request","task","A request for service delivery, access, information, or fulfilment; not automatically authorized.",vec![

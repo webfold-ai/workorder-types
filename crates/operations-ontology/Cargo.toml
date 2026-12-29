@@ -1,6 +1,6 @@
 [package]
 name = "workfold-operations"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -12,7 +12,5 @@ native = ["iotadb/native"]
 
 [dependencies]
 fleet-slo = { git = "https://github.com/webfold-ai/fleet-health", rev = "068887a344059c1e332b6c40b57806db2aab7575" }
-iotadb = { git = "https://github.com/webfold-ai/iotadb", rev = "2c32eadac8328649eea75d1c01241b8a93627512", default-features = false }
+iotadb = { git = "https://github.com/webfold-ai/iotadb", rev = "01f95365e7ef0a0a6bd4f4b9945b25e64f3b42b7", default-features = false }
 
-[dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros", "time"] }
