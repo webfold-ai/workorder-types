@@ -24,6 +24,7 @@
 //! of that migration, so [`WorkItem`] carries `requester` and `customer` now, even while only
 //! staff create items.
 
+use serde::{Deserialize, Serialize};
 use wirefold::Table;
 
 pub type ItemId = String;
@@ -35,7 +36,7 @@ pub type CommentId = String;
 
 /// A comment thread lives on the item, not under a block. An id, an author, a body, and the day
 /// it was written.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Comment {
     pub id: CommentId,
     pub author: String,
@@ -69,7 +70,8 @@ impl Comment {
 
 /// Where an item sits in its lifecycle. `group` is what burndown and "is it done" read; the
 /// human-facing name is per-project so a team can say "In Review" without changing semantics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StateGroup {
     Backlog,
     Unstarted,
@@ -96,8 +98,14 @@ impl StateGroup {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
+    /// Stable persisted identity, supplied by the owning application. Never inferred from a name or slug.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Project binding of the persisted state. An unbound in-memory state leaves this absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
     pub name: String,
     pub group: StateGroup,
 }
@@ -105,21 +113,30 @@ pub struct State {
 impl State {
     pub fn new(name: impl Into<String>, group: StateGroup) -> Self {
         State {
+            id: None,
+            project_id: None,
             name: name.into(),
             group,
         }
     }
+
+    pub fn identified(mut self, id: impl Into<String>, project_id: impl Into<ProjectId>) -> Self {
+        self.id = Some(id.into());
+        self.project_id = Some(project_id.into());
+        self
+    }
 }
 
 /// How two items relate. Stored once on the source item; [`Backlog`] certifies the inverse.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RelationKind {
     Blocks,
     Duplicates,
     Relates,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Relation {
     pub kind: RelationKind,
     pub target: ItemId,
@@ -127,13 +144,41 @@ pub struct Relation {
 
 // ── B: the work item ────────────────────────────────────────────────────────────────────────────
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkItem {
     pub id: ItemId,
     pub title: String,
     pub project: ProjectId,
+    /// Authorized tenant/workspace context supplied by the application adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
     pub state: State,
-    pub assignee: Option<String>,
+    /// Canonical ordered assignees; the first remains the primary assignee for single-owner UIs.
+    /// Older serialized `assignee: string|null` values are accepted on read only.
+    #[serde(
+        default,
+        alias = "assignee",
+        deserialize_with = "deserialize_assignees"
+    )]
+    pub assignees: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i64>,
+    /// Persisted optimistic-concurrency revision; wall time is not a revision counter.
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// Source instants, kept separately from day-based planning to avoid losing precision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<String>,
     pub labels: Vec<String>,
     /// Story points or hours — the unit is the project's business.
     pub estimate: Option<f64>,
@@ -172,7 +217,7 @@ pub struct WorkItem {
 ///
 /// `url` is a reference, never inline bytes: an object store already holds blobs, and a base64
 /// payload here would be copied into every snapshot of the whole backlog.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     pub id: String,
     /// `image` renders inline; `link` renders as an anchor; `file` renders as a download. An
@@ -209,8 +254,17 @@ impl WorkItem {
             id: id.into(),
             title: title.into(),
             project: project.into(),
+            workspace_id: None,
             state,
-            assignee: None,
+            assignees: Vec::new(),
+            number: None,
+            position: None,
+            revision: 0,
+            created_by: None,
+            created_at: None,
+            updated_at: None,
+            start_at: None,
+            due_at: None,
             labels: Vec::new(),
             estimate: None,
             cycle: None,
@@ -236,7 +290,17 @@ impl WorkItem {
     }
 
     pub fn assigned_to(mut self, who: impl Into<String>) -> Self {
-        self.assignee = Some(who.into());
+        self.assignees = vec![who.into()];
+        self
+    }
+
+    /// Read the primary assignee without introducing a second mutable owner field.
+    pub fn assignee(&self) -> Option<&str> {
+        self.assignees.first().map(String::as_str)
+    }
+
+    pub fn assigned_to_many(mut self, assignees: Vec<String>) -> Self {
+        self.assignees = assignees;
         self
     }
 
@@ -340,10 +404,26 @@ impl WorkItem {
 
 // ── containers ──────────────────────────────────────────────────────────────────────────────────
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
     pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i64>,
+    #[serde(default)]
+    pub is_public: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
     pub states: Vec<State>,
     pub archived: bool,
 }
@@ -354,7 +434,15 @@ impl Project {
     pub fn new(id: impl Into<ProjectId>, name: impl Into<String>) -> Self {
         Project {
             id: id.into(),
+            workspace_id: None,
             name: name.into(),
+            description: String::new(),
+            space_id: None,
+            position: None,
+            is_public: false,
+            created_at: None,
+            updated_at: None,
+            archived_at: None,
             states: vec![
                 State::new("Backlog", StateGroup::Backlog),
                 State::new("Todo", StateGroup::Unstarted),
@@ -368,6 +456,21 @@ impl Project {
 
     pub fn state(&self, name: &str) -> Option<&State> {
         self.states.iter().find(|s| s.name == name)
+    }
+}
+
+fn deserialize_assignees<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Assignees {
+        Many(Vec<String>),
+        Legacy(Option<String>),
+    }
+    match Assignees::deserialize(deserializer)? {
+        Assignees::Many(values) => Ok(values),
+        Assignees::Legacy(value) => Ok(value.into_iter().collect()),
     }
 }
 

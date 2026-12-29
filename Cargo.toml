@@ -1,30 +1,37 @@
 [package]
 name = "workfold"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Shared unit-of-work primitives: WorkOrder, WorkItem, Change — one crate for margin, telos, biota, opsfold, and caretaker instead of five copies."
-license = "MIT"
+license = "MIT AND Apache-2.0"
 publish = false
 
 [dependencies]
+schemars = { version = "0.8", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", default-features = false, features = ["std", "serde"] }
 sha2 = "0.10"
-chrono = { version = "0.4", features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 thiserror = "1"
 hex = "0.4"
-ulid = "1"
+ulid = { version = "1", optional = true }
 # Table (and the rest of the hashtrinity face) lives in apeiron::map::hashtrinity; wirefold
 # re-exports it at its root and carries apeiron at its own pin. Default features off: the
 # codec is not needed, only the table.
-wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "61414118ad8f06b2c4b30fd4558cc559286b89c2", default-features = false }
+wirefold = { git = "https://github.com/webfold-ai/wirefold", rev = "61414118ad8f06b2c4b30fd4558cc559286b89c2", default-features = false, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
 
 [features]
-default = ["workorder", "workitem", "change"]
+default = ["native", "workorder", "workitem", "change", "sre_cases", "requirements", "cleanroom", "execution"]
+native = ["uuid/v4", "chrono/clock", "dep:ulid"]
 workorder = []
-workitem = []
+workitem = ["dep:wirefold"]
 change = []
+schemars = ["dep:schemars"]
+sre_cases = []
+requirements = ["sre_cases"]
+cleanroom = []
+execution = []
